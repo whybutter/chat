@@ -2057,16 +2057,20 @@ describe("TelegramAdapter", () => {
     const firstDraftBody = JSON.parse(
       String((mockFetch.mock.calls[1]?.[1] as RequestInit).body)
     ) as {
+      can_stop?: boolean;
       chat_id: string;
       draft_id: number;
+      keep_on_stop?: boolean;
       rich_message: { markdown: string };
     };
 
     const secondDraftBody = JSON.parse(
       String((mockFetch.mock.calls[2]?.[1] as RequestInit).body)
     ) as {
+      can_stop?: boolean;
       chat_id: string;
       draft_id: number;
+      keep_on_stop?: boolean;
       rich_message: { markdown: string };
     };
 
@@ -2083,6 +2087,63 @@ describe("TelegramAdapter", () => {
     expect(secondDraftBody.rich_message.markdown).toBe("hello world");
     expect(finalSendBody.chat_id).toBe("123");
     expect(finalSendBody.rich_message.markdown).toBe("hello world");
+
+    // Regression: can_stop/keep_on_stop are omitted from draft calls when the
+    // caller doesn't opt in via StreamOptions.
+    expect(firstDraftBody.can_stop).toBeUndefined();
+    expect(firstDraftBody.keep_on_stop).toBeUndefined();
+    expect(secondDraftBody.can_stop).toBeUndefined();
+    expect(secondDraftBody.keep_on_stop).toBeUndefined();
+  });
+
+  it("passes can_stop and keep_on_stop through to sendRichMessageDraft when set", async () => {
+    mockFetch
+      .mockResolvedValueOnce(
+        telegramOk({
+          id: 999,
+          is_bot: true,
+          first_name: "Bot",
+          username: "mybot",
+        })
+      )
+      .mockResolvedValueOnce(telegramOk(true))
+      .mockResolvedValueOnce(
+        telegramOk(
+          sampleMessage({
+            text: undefined,
+            rich_message: {
+              blocks: [{ type: "paragraph", text: "hello" }],
+            },
+          })
+        )
+      );
+
+    const adapter = createTelegramAdapter({
+      botToken: "token",
+      mode: "webhook",
+      logger: mockLogger,
+      nativeStreaming: true,
+      userName: "mybot",
+    });
+
+    await adapter.initialize(createMockChat());
+
+    async function* textStream(): AsyncIterable<string> {
+      yield "hello";
+    }
+
+    await adapter.stream("telegram:123", textStream(), {
+      updateIntervalMs: 0,
+      canStop: true,
+      keepOnStop: true,
+    });
+
+    const draftBody = JSON.parse(
+      String((mockFetch.mock.calls[1]?.[1] as RequestInit).body)
+    ) as { can_stop?: boolean; keep_on_stop?: boolean };
+
+    expect(draftBody.can_stop).toBe(true);
+    expect(draftBody.keep_on_stop).toBe(true);
   });
 
   it("flushes trailing table-like lines before completing a rich stream", async () => {
@@ -2690,6 +2751,56 @@ describe("TelegramAdapter", () => {
       text: "*hello*",
     });
     expect(finalSendUrl).toContain("/sendMessage");
+  });
+
+  it("passes can_stop and keep_on_stop through to the sendMessageDraft fallback", async () => {
+    mockFetch
+      .mockResolvedValueOnce(
+        telegramOk({
+          id: 999,
+          is_bot: true,
+          first_name: "Bot",
+          username: "mybot",
+        })
+      )
+      .mockResolvedValueOnce(
+        telegramError(404, 404, "Not Found: method not found")
+      )
+      .mockResolvedValueOnce(telegramOk(true))
+      .mockResolvedValueOnce(
+        telegramOk(
+          sampleMessage({
+            text: "hello world",
+          })
+        )
+      );
+
+    const adapter = createTelegramAdapter({
+      botToken: "token",
+      mode: "webhook",
+      logger: mockLogger,
+      nativeStreaming: true,
+      userName: "mybot",
+    });
+
+    await adapter.initialize(createMockChat());
+
+    async function* textStream(): AsyncIterable<string> {
+      yield "**hello**";
+    }
+
+    await adapter.stream("telegram:123", textStream(), {
+      updateIntervalMs: 0,
+      canStop: true,
+      keepOnStop: false,
+    });
+
+    const fallbackDraft = JSON.parse(
+      String((mockFetch.mock.calls[2]?.[1] as RequestInit).body)
+    ) as { can_stop?: boolean; keep_on_stop?: boolean };
+
+    expect(fallbackDraft.can_stop).toBe(true);
+    expect(fallbackDraft.keep_on_stop).toBe(false);
   });
 
   it("continues to the final message when markdown draft retry also fails", async () => {
@@ -4153,6 +4264,131 @@ describe("TelegramAdapter", () => {
     expect(addedEvent.rawEmoji).toBe("🚀");
     expect(removedEvent.added).toBe(false);
     expect(removedEvent.rawEmoji).toBe("🔥");
+  });
+
+  it("invokes onGenerationStopped when Telegram reports a stopped draft", async () => {
+    mockFetch.mockResolvedValueOnce(
+      telegramOk({
+        id: 999,
+        is_bot: true,
+        first_name: "Bot",
+        username: "mybot",
+      })
+    );
+
+    const onGenerationStopped = vi.fn();
+
+    const adapter = createTelegramAdapter({
+      botToken: "token",
+      mode: "webhook",
+      logger: mockLogger,
+      userName: "mybot",
+      onGenerationStopped,
+    });
+
+    await adapter.initialize(createMockChat());
+
+    const request = new Request("https://example.com/webhook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        update_id: 9,
+        stopped_message_generation: {
+          chat: { id: 123, type: "private", first_name: "User" },
+          draft_id: 42,
+        },
+      }),
+    });
+
+    const response = await adapter.handleWebhook(request);
+    expect(response.status).toBe(200);
+
+    expect(onGenerationStopped).toHaveBeenCalledTimes(1);
+    const [event] = onGenerationStopped.mock.calls[0] as [
+      { draftId: number; threadId: string; raw: unknown },
+    ];
+    expect(event.threadId).toBe("telegram:123");
+    expect(event.draftId).toBe(42);
+    expect(event.raw).toEqual({
+      chat: { id: 123, type: "private", first_name: "User" },
+      draft_id: 42,
+    });
+  });
+
+  it("includes the forum topic in the thread id for a stopped draft", async () => {
+    mockFetch.mockResolvedValueOnce(
+      telegramOk({
+        id: 999,
+        is_bot: true,
+        first_name: "Bot",
+        username: "mybot",
+      })
+    );
+
+    const onGenerationStopped = vi.fn();
+
+    const adapter = createTelegramAdapter({
+      botToken: "token",
+      mode: "webhook",
+      logger: mockLogger,
+      userName: "mybot",
+      onGenerationStopped,
+    });
+
+    await adapter.initialize(createMockChat());
+
+    const request = new Request("https://example.com/webhook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        update_id: 10,
+        stopped_message_generation: {
+          chat: { id: -100_123, type: "supergroup", title: "Group" },
+          message_thread_id: 55,
+          draft_id: 7,
+        },
+      }),
+    });
+
+    await adapter.handleWebhook(request);
+
+    const [event] = onGenerationStopped.mock.calls[0] as [{ threadId: string }];
+    expect(event.threadId).toBe("telegram:-100123:55");
+  });
+
+  it("does not error when a stopped draft update arrives without onGenerationStopped configured", async () => {
+    mockFetch.mockResolvedValueOnce(
+      telegramOk({
+        id: 999,
+        is_bot: true,
+        first_name: "Bot",
+        username: "mybot",
+      })
+    );
+
+    const adapter = createTelegramAdapter({
+      botToken: "token",
+      mode: "webhook",
+      logger: mockLogger,
+      userName: "mybot",
+    });
+
+    await adapter.initialize(createMockChat());
+
+    const request = new Request("https://example.com/webhook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        update_id: 11,
+        stopped_message_generation: {
+          chat: { id: 123, type: "private", first_name: "User" },
+          draft_id: 1,
+        },
+      }),
+    });
+
+    const response = await adapter.handleWebhook(request);
+    expect(response.status).toBe(200);
   });
 
   it("paginates cached messages", async () => {

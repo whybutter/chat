@@ -612,8 +612,25 @@ export interface PlanUpdateChunk {
  * Platform-specific options are passed through to the adapter.
  */
 export interface StreamOptions {
+  /**
+   * Telegram (native draft streaming only): show the user a native Stop
+   * button on the streamed draft. If the user presses it, Telegram delivers
+   * a `stopped_message_generation` update. Maps to the Bot API's `can_stop`
+   * parameter on `sendMessageDraft`/`sendRichMessageDraft` (Bot API 10.3+).
+   */
+  canStop?: boolean;
   /** Placeholder text when explicitly configured for fallback streaming. */
   fallbackStreamingPlaceholderText?: string | null;
+  /**
+   * Telegram (native draft streaming only): keep the draft visible in the
+   * chat immediately after the user presses the Stop button, instead of it
+   * disappearing right away. Per the Bot API, the draft still disappears
+   * after a short time or once the bot sends a message — to fully preserve
+   * the partial text, send it as a new message. Maps to the Bot API's
+   * `keep_on_stop` parameter (Bot API 10.3+). Only meaningful when
+   * `canStop` is also set.
+   */
+  keepOnStop?: boolean;
   /** Slack: The team/workspace ID */
   recipientTeamId?: string;
   /** Slack: The user ID to stream to (for AI assistant context) */

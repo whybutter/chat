@@ -173,6 +173,11 @@ const telegram = createTelegramAdapter({
       description:
         "Minimum interval between edits on the post-and-edit streaming path. Acts as a floor, so a lower Chat-level `streamingUpdateIntervalMs` is raised to this value. Config only, no env var.",
     },
+    onGenerationStopped: {
+      type: "(event, options?) => void | Promise<void>",
+      description:
+        "Called when a user presses the native Stop button on a streamed draft (requires `canStop: true` in `StreamOptions` when streaming). Config only, no env var.",
+    },
     apiUrl: {
       type: "string",
       description:
@@ -244,6 +249,27 @@ const telegram = createTelegramAdapter({ streamingEditIntervalMs: 4000 });
 ```
 
 If Telegram rate limits the final edit, the adapter waits and retries when the requested delay is 5 seconds or less. Longer delays and failed retries reject the post so it never reports text that Telegram did not receive.
+
+#### Stop button (native streaming only)
+
+Bot API 10.3 added a native Stop button on streamed drafts. Pass `canStop: true` in `StreamOptions` to show it, and optionally `keepOnStop: true` to keep the draft visible immediately after the button is pressed (it still disappears after a short time, or once the bot sends a message — send the partial text as a new message to fully preserve it):
+
+```typescript
+await thread.stream(textStream, { canStop: true, keepOnStop: true });
+```
+
+When the user presses Stop, Telegram sends a `stopped_message_generation` update. Configure `onGenerationStopped` to be notified:
+
+```typescript
+const telegram = createTelegramAdapter({
+  nativeStreaming: true,
+  onGenerationStopped: (event) => {
+    console.log(`Draft ${event.draftId} in ${event.threadId} was stopped`);
+  },
+});
+```
+
+This is currently a notification-only hook — it doesn't automatically abort the in-flight `stream()` call that produced the draft.
 
 ### Markdown formatting
 
