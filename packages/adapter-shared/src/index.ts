@@ -53,5 +53,7 @@ export {
   ValidationError,
 } from "./errors";
 
+export { fetcher } from "./fetch";
+
 // Bare @mention resolution (skips code, URLs, hosts, and existing tokens)
 export { type MentionReplacer, replaceBareMentions } from "./mentions";
