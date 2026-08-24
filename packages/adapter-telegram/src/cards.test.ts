@@ -58,6 +58,52 @@ describe("cardToTelegramInlineKeyboard", () => {
     });
   });
 
+  it("emits a disabled marker instead of callback_data for disabled buttons", () => {
+    const keyboard = cardToTelegramInlineKeyboard({
+      type: "card",
+      children: [
+        {
+          type: "actions",
+          children: [
+            { type: "button", id: "a", label: "A", disabled: true },
+            { type: "button", id: "b", label: "B" },
+          ],
+        },
+      ],
+    });
+
+    expect(keyboard).toEqual({
+      inline_keyboard: [
+        [
+          { text: "A", disabled: {} },
+          { text: "B", callback_data: encodeTelegramCallbackData("b") },
+        ],
+      ],
+    });
+  });
+
+  it("does not disable link-buttons", () => {
+    const keyboard = cardToTelegramInlineKeyboard({
+      type: "card",
+      children: [
+        {
+          type: "actions",
+          children: [
+            {
+              type: "link-button",
+              label: "Docs",
+              url: "https://chat-sdk.dev",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(keyboard).toEqual({
+      inline_keyboard: [[{ text: "Docs", url: "https://chat-sdk.dev" }]],
+    });
+  });
+
   it("ignores unsupported action controls", () => {
     const keyboard = cardToTelegramInlineKeyboard({
       type: "card",

@@ -25,6 +25,14 @@ function toInlineKeyboardRow(
 
   for (const action of actions.children) {
     if (action.type === "button") {
+      if (action.disabled) {
+        row.push({
+          text: convertLabel(action.label),
+          disabled: {},
+        });
+        continue;
+      }
+
       row.push({
         text: convertLabel(action.label),
         callback_data: encodeTelegramCallbackData(action.id, action.value),
