@@ -2,7 +2,7 @@
  * Telegram adapter types.
  */
 
-import type { Logger } from "chat";
+import type { Logger, WebhookOptions } from "chat";
 
 /**
  * Telegram adapter configuration.
@@ -35,6 +35,19 @@ export interface TelegramAdapterConfig {
    * post-and-edit regardless of this setting.
    */
   nativeStreaming?: boolean;
+  /**
+   * Called when a user presses the native Stop button shown on a streamed
+   * draft (requires passing `canStop: true` in `StreamOptions` when
+   * streaming). Telegram delivers this as a `stopped_message_generation`
+   * update; there's no built-in way to route it back into an in-flight
+   * `stream()` call (e.g. via `AbortSignal`) yet, so this is only a
+   * notification hook for now — see the adapter's PR notes for the open
+   * design question on wiring it up further.
+   */
+  onGenerationStopped?: (
+    event: TelegramGenerationStoppedEvent,
+    options?: WebhookOptions
+  ) => void | Promise<void>;
   /** Optional webhook secret token checked against x-telegram-bot-api-secret-token. Defaults to TELEGRAM_WEBHOOK_SECRET_TOKEN env var. */
   secretToken?: string;
   /**
@@ -531,6 +544,31 @@ export interface TelegramMessageReactionUpdated {
 }
 
 /**
+ * Update about a user pressing the native Stop button on a streamed draft
+ * (only sent for drafts sent with `can_stop: true`).
+ * @see https://core.telegram.org/bots/api#messagegenerationstopped
+ */
+export interface TelegramMessageGenerationStopped {
+  chat: TelegramChat;
+  /** The `draft_id` of the stopped draft, as passed to sendMessageDraft/sendRichMessageDraft. */
+  draft_id: number;
+  message_thread_id?: number;
+}
+
+/**
+ * Event passed to `TelegramAdapterConfig.onGenerationStopped` when a user
+ * presses the native Stop button on a streamed draft.
+ */
+export interface TelegramGenerationStoppedEvent {
+  /** The `draft_id` of the stopped draft (the value passed to `createDraftId()`/`sendMessageDraft`). */
+  draftId: number;
+  /** Raw `MessageGenerationStopped` payload from the Bot API. */
+  raw: TelegramMessageGenerationStopped;
+  /** Encoded Chat SDK thread ID (`telegram:{chatId}` or `telegram:{chatId}:{messageThreadId}`). */
+  threadId: string;
+}
+
+/**
  * Telegram webhook update payload.
  * @see https://core.telegram.org/bots/api#update
  */
@@ -541,6 +579,7 @@ export interface TelegramUpdate {
   edited_message?: TelegramMessage;
   message?: TelegramMessage;
   message_reaction?: TelegramMessageReactionUpdated;
+  stopped_message_generation?: TelegramMessageGenerationStopped;
   update_id: number;
 }
 

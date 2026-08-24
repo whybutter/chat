@@ -72,6 +72,7 @@ import type {
   TelegramLongPollingConfig,
   TelegramMessage,
   TelegramMessageEntity,
+  TelegramMessageGenerationStopped,
   TelegramMessageReactionUpdated,
   TelegramRawMessage,
   TelegramReactionType,
@@ -299,6 +300,7 @@ export class TelegramAdapter
   protected readonly hasExplicitUserName: boolean;
   protected readonly mode: TelegramAdapterMode;
   protected readonly nativeStreaming: boolean;
+  protected readonly onGenerationStopped?: TelegramAdapterConfig["onGenerationStopped"];
   protected readonly streamingEditIntervalMs?: number;
   protected readonly longPolling?: TelegramLongPollingConfig;
   private _runtimeMode: TelegramRuntimeMode = "webhook";
@@ -357,6 +359,7 @@ export class TelegramAdapter
     this.hasExplicitUserName = Boolean(userName);
     this.mode = config.mode ?? "auto";
     this.nativeStreaming = config.nativeStreaming ?? false;
+    this.onGenerationStopped = config.onGenerationStopped;
     this.streamingEditIntervalMs =
       typeof config.streamingEditIntervalMs !== "number" ||
       !Number.isFinite(config.streamingEditIntervalMs)
@@ -739,6 +742,13 @@ export class TelegramAdapter
     if (update.message_reaction) {
       this.handleMessageReactionUpdate(update.message_reaction, options);
     }
+
+    if (update.stopped_message_generation) {
+      this.handleGenerationStoppedUpdate(
+        update.stopped_message_generation,
+        options
+      );
+    }
   }
 
   protected handleIncomingMessageUpdate(
@@ -1096,6 +1106,46 @@ export class TelegramAdapter
         );
       }
     }
+  }
+
+  /**
+   * Handles a `stopped_message_generation` update, delivered when a user
+   * presses the native Stop button on a streamed draft (only shown when the
+   * draft was sent with `canStop: true`). Forwards to the optional
+   * `onGenerationStopped` config hook — there is no core `ChatInstance`
+   * primitive for this yet (unlike `processAction`/`processReaction`), so
+   * this is a Telegram-only notification hook for now.
+   */
+  protected handleGenerationStoppedUpdate(
+    stoppedGeneration: TelegramMessageGenerationStopped,
+    options?: WebhookOptions
+  ): void {
+    if (!this.onGenerationStopped) {
+      return;
+    }
+
+    const threadId = this.encodeThreadId({
+      chatId: String(stoppedGeneration.chat.id),
+      messageThreadId: stoppedGeneration.message_thread_id,
+    });
+
+    const task = Promise.resolve(
+      this.onGenerationStopped(
+        {
+          draftId: stoppedGeneration.draft_id,
+          raw: stoppedGeneration,
+          threadId,
+        },
+        options
+      )
+    ).catch((error) => {
+      this.logger.warn("Telegram onGenerationStopped handler failed", {
+        error: String(error),
+        threadId,
+      });
+    });
+
+    options?.waitUntil?.(task);
   }
 
   async postMessage(
@@ -1673,6 +1723,8 @@ export class TelegramAdapter
       0,
       Number.MAX_SAFE_INTEGER
     );
+    const canStop = options?.canStop;
+    const keepOnStop = options?.keepOnStop;
 
     const renderer = new StreamingMarkdownRenderer();
     const draftId = this.createDraftId();
@@ -1721,6 +1773,8 @@ export class TelegramAdapter
             rich_message: {
               markdown: text,
             },
+            can_stop: canStop,
+            keep_on_stop: keepOnStop,
           });
           lastDraftText = text;
           lastFlushAt = Date.now();
@@ -1758,6 +1812,8 @@ export class TelegramAdapter
             draft_id: draftId,
             text: draftText,
             parse_mode: toBotApiParseMode("MarkdownV2"),
+            can_stop: canStop,
+            keep_on_stop: keepOnStop,
           });
         } else {
           await this.telegramFetch<boolean>("sendMessageDraft", {
@@ -1765,6 +1821,8 @@ export class TelegramAdapter
             message_thread_id: parsedThread.messageThreadId,
             draft_id: draftId,
             text: draftText,
+            can_stop: canStop,
+            keep_on_stop: keepOnStop,
           });
         }
         lastDraftText = draftText;
@@ -1781,6 +1839,8 @@ export class TelegramAdapter
               message_thread_id: parsedThread.messageThreadId,
               draft_id: draftId,
               text: plainDraftText,
+              can_stop: canStop,
+              keep_on_stop: keepOnStop,
             });
             lastDraftText = plainDraftText;
             lastFlushAt = Date.now();
@@ -3522,9 +3582,11 @@ export type {
   TelegramAudio,
   TelegramCallbackQuery,
   TelegramChat,
+  TelegramGenerationStoppedEvent,
   TelegramLocation,
   TelegramLongPollingConfig,
   TelegramMessage,
+  TelegramMessageGenerationStopped,
   TelegramMessageReactionUpdated,
   TelegramRawMessage,
   TelegramReactionType,
