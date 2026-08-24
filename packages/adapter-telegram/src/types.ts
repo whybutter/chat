@@ -472,11 +472,19 @@ export interface TelegramMessage {
 }
 
 /**
+ * Telegram disabled button marker. Currently holds no information.
+ * @see https://core.telegram.org/bots/api#disabledbutton
+ */
+export type TelegramDisabledButton = Record<string, never>;
+
+/**
  * Telegram inline keyboard button.
  * @see https://core.telegram.org/bots/api#inlinekeyboardbutton
  */
 export interface TelegramInlineKeyboardButton {
   callback_data?: string;
+  /** If set, the button is disabled and does nothing. */
+  disabled?: TelegramDisabledButton;
   text: string;
   url?: string;
 }
